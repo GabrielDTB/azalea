@@ -584,9 +584,9 @@ impl Inventory {
         // vanilla calls .remove here but i think it has the same behavior as split?
         let removed = slot_item.split(count as u32);
 
-        if removed.is_present() && slot_item.is_empty() {
-            *self.menu_mut().slot_mut(slot).unwrap() = ItemStack::Empty;
-        }
+        // write the remainder back: a partial removal shrinks the slot, not
+        // just the clone that was split
+        *self.menu_mut().slot_mut(slot).unwrap() = slot_item;
 
         Some(removed)
     }
