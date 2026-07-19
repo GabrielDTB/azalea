@@ -720,4 +720,100 @@ mod tests {
             &spruce_planks
         );
     }
+
+    #[test]
+    fn test_simulate_pickup_all_caps_at_cursor_capacity() {
+        let mut inventory = Inventory {
+            carried: ItemStack::new(ItemKind::SprucePlanks, 32),
+            ..Inventory::default()
+        };
+        let main_start = *azalea_inventory::Player::INVENTORY_WITHOUT_HOTBAR_SLOTS.start();
+        *inventory.menu_mut().slot_mut(main_start).unwrap() =
+            ItemStack::new(ItemKind::SprucePlanks, 32);
+        *inventory.menu_mut().slot_mut(main_start + 1).unwrap() =
+            ItemStack::new(ItemKind::SprucePlanks, 32);
+
+        inventory.simulate_click(
+            &ClickOperation::PickupAll(PickupAllClick {
+                slot: (main_start + 2) as u16,
+                reversed: false,
+            }),
+            &PlayerAbilities::default(),
+        );
+
+        // the cursor fills to its max stack size and gathering stops; it
+        // must never exceed a full stack
+        assert_eq!(inventory.carried, ItemStack::new(ItemKind::SprucePlanks, 64));
+        let new_slots = inventory.menu().slots();
+        assert_eq!(&new_slots[main_start], &ItemStack::Empty);
+        assert_eq!(
+            &new_slots[main_start + 1],
+            &ItemStack::new(ItemKind::SprucePlanks, 32)
+        );
+    }
+
+    #[test]
+    fn test_simulate_pickup_all_takes_partial_stacks() {
+        let mut inventory = Inventory {
+            carried: ItemStack::new(ItemKind::SprucePlanks, 32),
+            ..Inventory::default()
+        };
+        let main_start = *azalea_inventory::Player::INVENTORY_WITHOUT_HOTBAR_SLOTS.start();
+        *inventory.menu_mut().slot_mut(main_start).unwrap() =
+            ItemStack::new(ItemKind::SprucePlanks, 64);
+
+        inventory.simulate_click(
+            &ClickOperation::PickupAll(PickupAllClick {
+                slot: (main_start + 1) as u16,
+                reversed: false,
+            }),
+            &PlayerAbilities::default(),
+        );
+
+        // only the cursor's free space is taken; the rest stays in the slot
+        assert_eq!(inventory.carried, ItemStack::new(ItemKind::SprucePlanks, 64));
+        assert_eq!(
+            inventory.menu().slot(main_start).unwrap(),
+            &ItemStack::new(ItemKind::SprucePlanks, 32)
+        );
+    }
+
+    #[test]
+    fn test_simulate_pickup_all_skips_crafting_result() {
+        let mut inventory = Inventory {
+            inventory_menu: Menu::Player(azalea_inventory::Player::default()),
+            id: 1,
+            container_menu: Some(Menu::Crafting {
+                result: ItemStack::new(ItemKind::SprucePlanks, 4),
+                grid: SlotList::default(),
+                player: SlotList::default(),
+            }),
+            container_menu_title: None,
+            carried: ItemStack::new(ItemKind::SprucePlanks, 8),
+            state_id: 0,
+            quick_craft_status: QuickCraftStatusKind::Start,
+            quick_craft_kind: QuickCraftKind::Middle,
+            quick_craft_slots: HashSet::new(),
+            selected_hotbar_slot: 0,
+        };
+        let donor = *Menu::CRAFTING_PLAYER_SLOTS.start();
+        *inventory.menu_mut().slot_mut(donor).unwrap() =
+            ItemStack::new(ItemKind::SprucePlanks, 8);
+
+        inventory.simulate_click(
+            &ClickOperation::PickupAll(PickupAllClick {
+                slot: (donor + 1) as u16,
+                reversed: false,
+            }),
+            &PlayerAbilities::default(),
+        );
+
+        // the donor stack is gathered, but never the crafting result —
+        // vanilla's canTakeItemForPickAll is false there (gathering must
+        // not craft)
+        assert_eq!(inventory.carried, ItemStack::new(ItemKind::SprucePlanks, 16));
+        let new_slots = inventory.menu().slots();
+        assert_eq!(&new_slots[0], &ItemStack::new(ItemKind::SprucePlanks, 4));
+        assert_eq!(&new_slots[donor], &ItemStack::Empty);
+    }
 }
