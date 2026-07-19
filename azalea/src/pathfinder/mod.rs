@@ -654,6 +654,14 @@ pub fn path_found_listener(
             debug!("got path found event for an entity that can't pathfind");
             continue;
         };
+        if pathfinder.goal.is_none() {
+            // the pathfinder was stopped after this calculation began; the
+            // stale path must not start a walk (or overwrite the empty
+            // queued_path a non-forced stop uses to wind down)
+            debug!("discarding a path found for a stopped pathfinder");
+            pathfinder.is_calculating = false;
+            continue;
+        }
         if let Some(found_path) = &event.path {
             if let Some(mut executing_path) = executing_path {
                 let mut new_path = VecDeque::new();
@@ -773,7 +781,7 @@ pub struct StopPathfindingEvent {
 
 pub fn handle_stop_pathfinding_event(
     mut events: MessageReader<StopPathfindingEvent>,
-    mut query: Query<(&mut Pathfinder, &mut ExecutingPath)>,
+    mut query: Query<(&mut Pathfinder, Option<&mut ExecutingPath>)>,
     mut walk_events: MessageWriter<StartWalkEvent>,
     mut commands: Commands,
 ) {
@@ -781,10 +789,17 @@ pub fn handle_stop_pathfinding_event(
         // stop computing any path that's being computed
         commands.entity(event.entity).remove::<ComputePath>();
 
-        let Ok((mut pathfinder, mut executing_path)) = query.get_mut(event.entity) else {
+        let Ok((mut pathfinder, executing_path)) = query.get_mut(event.entity) else {
             continue;
         };
         pathfinder.goal = None;
+        pathfinder.is_calculating = false;
+        let Some(mut executing_path) = executing_path else {
+            // stopped while the path was still being calculated: there's no
+            // walk to wind down, and the cleared goal makes
+            // path_found_listener discard the calculation if it still lands
+            continue;
+        };
         if event.force {
             executing_path.path.clear();
             executing_path.queued_path = None;

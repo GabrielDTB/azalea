@@ -263,6 +263,8 @@ pub fn timeout_movement(
         Option<&mut SimulatingPathState>,
     )>,
     worlds: Res<Worlds>,
+    mut walk_events: MessageWriter<StartWalkEvent>,
+    mut commands: Commands,
 ) {
     for (
         entity,
@@ -311,6 +313,18 @@ pub fn timeout_movement(
                     *simulating_path_state = SimulatingPathState::Fail;
                 }
 
+                if pathfinder.goal.is_none() {
+                    // the pathfinder was stopped and is only winding down; the
+                    // remaining nodes served the departed goal, so end the walk
+                    // instead of patching a path back to them
+                    walk_events.write(StartWalkEvent {
+                        entity,
+                        direction: WalkDirection::None,
+                    });
+                    commands.entity(entity).remove::<ExecutingPath>();
+                    continue;
+                }
+
                 patch_path_from_timeout(
                     entity,
                     &mut executing_path,
@@ -348,6 +362,16 @@ pub fn timeout_movement(
             && !pathfinder.is_calculating
             && !executing_path.path.is_empty()
         {
+            if pathfinder.goal.is_none() {
+                // as above: a stopped pathfinder that can't finish its current
+                // movement winds down rather than getting patched
+                walk_events.write(StartWalkEvent {
+                    entity,
+                    direction: WalkDirection::None,
+                });
+                commands.entity(entity).remove::<ExecutingPath>();
+                continue;
+            }
             warn!("pathfinder timeout, trying to patch path");
 
             patch_path_from_timeout(
