@@ -10,7 +10,8 @@ use crate::{
     Generic9x6MenuLocation, GrindstoneMenuLocation, HopperMenuLocation, ItemStack, ItemStackData,
     LecternMenuLocation, LoomMenuLocation, Menu, MenuLocation, MerchantMenuLocation, Player,
     PlayerMenuLocation, ShulkerBoxMenuLocation, SmithingMenuLocation, SmokerMenuLocation,
-    StonecutterMenuLocation, item::MaxStackSizeExt,
+    StonecutterMenuLocation,
+    item::{CraftingRemainderExt, MaxStackSizeExt},
 };
 
 /// A type of click in a Minecraft inventory.
@@ -285,7 +286,11 @@ impl Menu {
         match slot_location {
             MenuLocation::Player(l) => match l {
                 PlayerMenuLocation::CraftResult => {
-                    self.try_move_item_to_slots(slot_index, Player::INVENTORY_SLOTS);
+                    // vanilla's quickMoveStack runs onTake after a
+                    // successful move: shift-crafting consumes the grid
+                    if self.try_move_item_to_slots(slot_index, Player::INVENTORY_SLOTS) {
+                        self.crafting_result_on_take(slot_index);
+                    }
                 }
                 PlayerMenuLocation::Craft => {
                     self.try_move_item_to_slots(slot_index, Player::INVENTORY_SLOTS);
@@ -450,6 +455,13 @@ impl Menu {
                 }
             },
             MenuLocation::Crafting(l) => match l {
+                CraftingMenuLocation::Result => {
+                    // vanilla's quickMoveStack runs onTake after a
+                    // successful move: shift-crafting consumes the grid
+                    if self.try_move_item_to_slots(slot_index, self.player_slots_range()) {
+                        self.crafting_result_on_take(slot_index);
+                    }
+                }
                 CraftingMenuLocation::Player => {
                     self.try_move_item_to_slots_or_toggle_hotbar(
                         slot_index,
@@ -614,11 +626,37 @@ impl Menu {
         }
     }
 
+    /// Whether the slot is a menu's crafted/processed output. Vanilla backs
+    /// every one of these with a result-slot class whose `mayPlace` refuses
+    /// all items.
+    pub fn is_result_slot(&self, slot_index: usize) -> bool {
+        let Some(location) = self.location_for_slot(slot_index) else {
+            return false;
+        };
+        matches!(
+            location,
+            MenuLocation::Player(PlayerMenuLocation::CraftResult)
+                | MenuLocation::Anvil(AnvilMenuLocation::Result)
+                | MenuLocation::BlastFurnace(BlastFurnaceMenuLocation::Result)
+                | MenuLocation::CartographyTable(CartographyTableMenuLocation::Result)
+                | MenuLocation::Crafting(CraftingMenuLocation::Result)
+                | MenuLocation::Furnace(FurnaceMenuLocation::Result)
+                | MenuLocation::Grindstone(GrindstoneMenuLocation::Result)
+                | MenuLocation::Loom(LoomMenuLocation::Result)
+                | MenuLocation::Merchant(MerchantMenuLocation::Result)
+                | MenuLocation::Smithing(SmithingMenuLocation::Result)
+                | MenuLocation::Smoker(SmokerMenuLocation::Result)
+                | MenuLocation::Stonecutter(StonecutterMenuLocation::Result)
+        )
+    }
+
     /// Whether the given item could be placed in this menu.
     ///
-    /// TODO: right now this always returns true
-    pub fn may_place(&self, _target_slot_index: usize, _item: &ItemStackData) -> bool {
-        true
+    /// Result slots refuse everything. Vanilla's other placement
+    /// restrictions (armor slots, furnace fuel, beacon payment, ...) are
+    /// not modeled and default to allowing the placement.
+    pub fn may_place(&self, target_slot_index: usize, _item: &ItemStackData) -> bool {
+        !self.is_result_slot(target_slot_index)
     }
 
     /// Whether the item in the given slot could be clicked and picked up.
@@ -626,6 +664,71 @@ impl Menu {
     /// TODO: right now this always returns true
     pub fn may_pickup(&self, _source_slot_index: usize) -> bool {
         true
+    }
+
+    /// The crafting side of vanilla's `ResultSlot.onTake`, which runs
+    /// client-side as part of click prediction: taking a craft consumes one
+    /// item from every occupied grid cell and leaves that ingredient's
+    /// crafting remainder behind. Recipe-specific remainder overrides are
+    /// server-only data, so like the vanilla client this uses the items'
+    /// default remainders.
+    ///
+    /// No-op for every other slot, including the other result slots: their
+    /// take effects (consuming furnace/trade/smithing inputs, ...) are not
+    /// simulated.
+    pub fn crafting_result_on_take(&mut self, result_slot_index: usize) {
+        let grid = match self.location_for_slot(result_slot_index) {
+            Some(MenuLocation::Player(PlayerMenuLocation::CraftResult)) => Player::CRAFT_SLOTS,
+            Some(MenuLocation::Crafting(CraftingMenuLocation::Result)) => Menu::CRAFTING_GRID_SLOTS,
+            _ => return,
+        };
+        for grid_slot_index in grid {
+            let grid_slot = self.slot_mut(grid_slot_index).unwrap();
+            let ItemStack::Present(grid_item) = grid_slot else {
+                continue;
+            };
+            let remainder_kind = grid_item.kind.crafting_remainder();
+            grid_slot.split(1);
+            let Some(remainder_kind) = remainder_kind else {
+                continue;
+            };
+            // the remainder stays in its grid cell when the cell emptied,
+            // merges into a leftover matching stack, and otherwise moves to
+            // the player inventory
+            let mut remainder = ItemStackData::new(remainder_kind, 1);
+            let grid_slot = self.slot_mut(grid_slot_index).unwrap();
+            match grid_slot {
+                ItemStack::Empty => *grid_slot = ItemStack::Present(remainder),
+                ItemStack::Present(leftover) if leftover.is_same_item_and_components(&remainder) => {
+                    remainder.count += leftover.count;
+                    *grid_slot = ItemStack::Present(remainder);
+                }
+                _ => self.add_to_player_inventory(ItemStack::Present(remainder)),
+            }
+        }
+    }
+
+    /// Vanilla's `Inventory.add`: merge into partially filled matching
+    /// stacks first, then place into a free slot, scanning the hotbar before
+    /// the main rows (backing-inventory order, not menu order). Whatever
+    /// finds no home is discarded, where vanilla drops it at the player's
+    /// feet.
+    pub fn add_to_player_inventory(&mut self, mut stack: ItemStack) {
+        let hotbar_slots = self.hotbar_slots_range();
+        let main_slots = *self.player_slots_range().start()..*hotbar_slots.start();
+        let scan_order: Vec<usize> = hotbar_slots.chain(main_slots).collect();
+        for &slot_index in &scan_order {
+            if stack.is_empty() {
+                return;
+            }
+            self.move_item_to_slot_if_stackable(&mut stack, slot_index);
+        }
+        for &slot_index in &scan_order {
+            if stack.is_empty() {
+                return;
+            }
+            self.move_item_to_slot_if_empty(&mut stack, slot_index);
+        }
     }
 
     /// Whether the item in the slot can be picked up and placed.

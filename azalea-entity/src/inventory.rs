@@ -330,7 +330,7 @@ impl Inventory {
                                 )
                             {
                                 self.carried.as_present_mut().unwrap().count += removed.count();
-                                // slot.onTake(player, removed);
+                                self.menu_mut().crafting_result_on_take(slot);
                             }
                         } else {
                             let pickup_count = if is_left_click {
@@ -342,7 +342,7 @@ impl Inventory {
                                 self.try_remove(slot, pickup_count, i32::MAX)
                             {
                                 self.carried = new_slot_item;
-                                // slot.onTake(player, newSlot);
+                                self.menu_mut().crafting_result_on_take(slot);
                             }
                         }
                     }
@@ -540,11 +540,16 @@ impl Inventory {
     }
 
     fn safe_insert(&mut self, slot: usize, src_item: ItemStack, take_count: i32) -> ItemStack {
-        let Some(slot_item) = self.menu_mut().slot_mut(slot) else {
-            return src_item;
-        };
         let ItemStack::Present(mut src_item) = src_item else {
             return src_item;
+        };
+        // vanilla's Slot.safeInsert refuses before touching the slot; this
+        // is what keeps a click from placing items into a result slot
+        if !self.menu().may_place(slot, &src_item) {
+            return ItemStack::Present(src_item);
+        }
+        let Some(slot_item) = self.menu_mut().slot_mut(slot) else {
+            return ItemStack::Present(src_item);
         };
 
         let take_count = cmp::min(
@@ -581,6 +586,14 @@ impl Inventory {
         if count <= 0 {
             return None;
         }
+        // a result slot yields the whole craft no matter the requested
+        // count (vanilla's ResultContainer.removeItem ignores it): a right
+        // click on an output takes the full result, never half
+        let count = if self.menu().is_result_slot(slot) {
+            slot_item.count()
+        } else {
+            count
+        };
         // vanilla calls .remove here but i think it has the same behavior as split?
         let removed = slot_item.split(count as u32);
 

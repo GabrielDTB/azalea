@@ -26,3 +26,23 @@ impl MaxStackSizeExt for ItemKind {
         get_default_component::<MaxStackSize>(*self).map_or(64, |s| s.count)
     }
 }
+
+pub trait CraftingRemainderExt {
+    /// The item left behind in a crafting grid cell when this item is
+    /// consumed as an ingredient (vanilla's `Item.craftingRemainingItem`).
+    fn crafting_remainder(&self) -> Option<ItemKind>;
+}
+
+impl CraftingRemainderExt for ItemKind {
+    fn crafting_remainder(&self) -> Option<ItemKind> {
+        // remainders are per-item registry data, not a data component, so
+        // they can't ride `get_default_component`; this is the complete set
+        // of `craftRemainder` registrations and must be re-checked against
+        // `Items` when the supported version moves
+        Some(match self {
+            ItemKind::WaterBucket | ItemKind::LavaBucket | ItemKind::MilkBucket => ItemKind::Bucket,
+            ItemKind::DragonBreath | ItemKind::HoneyBottle => ItemKind::GlassBottle,
+            _ => return None,
+        })
+    }
+}
