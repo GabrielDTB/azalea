@@ -2,7 +2,7 @@ use std::{cmp, collections::HashSet};
 
 use azalea_chat::FormattedText;
 use azalea_inventory::{
-    ItemStack, ItemStackData, Menu,
+    ItemStack, ItemStackData, Menu, Player,
     components::EquipmentSlot,
     item::MaxStackSizeExt,
     operations::{
@@ -88,6 +88,37 @@ impl Inventory {
             Some(menu) => menu,
             _ => &mut self.inventory_menu,
         }
+    }
+
+    /// Set a slot addressed the way vanilla's `Inventory` container (and the
+    /// `set_player_inventory` packet) addresses it: 0-8 hotbar, 9-35 main,
+    /// 36-39 armor (feet to head), 40 offhand.
+    ///
+    /// Main and hotbar rows route into the open container's player rows when
+    /// one is open — closing copies those back over `inventory_menu`, so
+    /// writing `inventory_menu` directly would be stomped. Armor and offhand
+    /// slots only exist on the player menu, which the close copy-back doesn't
+    /// touch.
+    pub fn set_player_inventory_slot(&mut self, inventory_index: u32, stack: ItemStack) {
+        let menu_index = match inventory_index {
+            0..=8 => *self.menu().hotbar_slots_range().start() + inventory_index as usize,
+            9..=35 => {
+                *self.menu().player_slots_without_hotbar_range().start()
+                    + (inventory_index as usize - 9)
+            }
+            36..=40 => {
+                // player-menu armor runs head to feet (5-8), the inventory
+                // runs feet to head; 40 is the offhand
+                let menu_index = match inventory_index {
+                    40 => Player::OFFHAND_SLOT,
+                    _ => 5 + (39 - inventory_index as usize),
+                };
+                *self.inventory_menu.slot_mut(menu_index).unwrap() = stack;
+                return;
+            }
+            _ => return,
+        };
+        *self.menu_mut().slot_mut(menu_index).unwrap() = stack;
     }
 
     /// Modify the inventory as if the given operation was performed on it.

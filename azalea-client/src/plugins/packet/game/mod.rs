@@ -391,6 +391,14 @@ impl GamePacketHandler<'_> {
 
     pub fn set_cursor_item(&mut self, p: &ClientboundSetCursorItem) {
         debug!("Got set cursor item packet {p:?}");
+
+        // this is how the server corrects a carried stack the client's own
+        // click prediction got wrong (since 1.21.2; before that it was
+        // container_set_slot with container id -1)
+        as_system::<Query<&mut Inventory>>(self.ecs, |mut query| {
+            let mut inventory = query.get_mut(self.player).unwrap();
+            inventory.carried = p.contents.clone();
+        });
     }
 
     pub fn update_tags(&mut self, _p: &ClientboundUpdateTags) {
@@ -1135,17 +1143,28 @@ impl GamePacketHandler<'_> {
 
             // container id 0 is always the player's inventory
             if p.container_id == 0 {
-                // this is just so it has the same type as the `else` block
                 for (i, slot) in p.items.iter().enumerate() {
                     if let Some(slot_mut) = inventory.inventory_menu.slot_mut(i) {
                         *slot_mut = slot.clone();
                     }
+                }
+                // vanilla's initializeContents also takes the carried item
+                // and state id. Vanilla tracks a cursor per menu, so a
+                // window-0 sync while a container is open targets the
+                // (invisible) inventory-menu cursor; azalea models one
+                // cursor — the active menu's — so only apply it when the
+                // player inventory is the active menu.
+                if inventory.id == 0 {
+                    inventory.carried = p.carried_item.clone();
+                    inventory.state_id = p.state_id;
                 }
             } else {
                 commands.trigger(SetContainerContentEvent {
                     entity: self.player,
                     slots: p.items.clone(),
                     container_id: p.container_id,
+                    carried_item: p.carried_item.clone(),
+                    state_id: p.state_id,
                 });
             }
         });
@@ -1607,7 +1626,17 @@ impl GamePacketHandler<'_> {
             }
         });
     }
-    pub fn set_player_inventory(&mut self, _p: &ClientboundSetPlayerInventory) {}
+    pub fn set_player_inventory(&mut self, p: &ClientboundSetPlayerInventory) {
+        debug!("Got set player inventory packet {p:?}");
+
+        // a direct player-inventory write, addressed by vanilla Inventory
+        // index; the server uses it for changes that happen outside the open
+        // menu's click flow (item pickups while a container is open, etc.)
+        as_system::<Query<&mut Inventory>>(self.ecs, |mut query| {
+            let mut inventory = query.get_mut(self.player).unwrap();
+            inventory.set_player_inventory_slot(p.slot, p.contents.clone());
+        });
+    }
     pub fn projectile_power(&mut self, _p: &ClientboundProjectilePower) {}
     pub fn custom_report_details(&mut self, _p: &ClientboundCustomReportDetails) {}
     pub fn server_links(&mut self, _p: &ClientboundServerLinks) {}

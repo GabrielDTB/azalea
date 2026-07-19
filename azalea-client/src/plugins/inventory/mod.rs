@@ -232,6 +232,8 @@ pub struct SetContainerContentEvent {
     pub entity: Entity,
     pub slots: Vec<ItemStack>,
     pub container_id: i32,
+    pub carried_item: ItemStack,
+    pub state_id: u32,
 }
 pub fn handle_set_container_content_trigger(
     set_container_content: On<SetContainerContentEvent>,
@@ -253,6 +255,9 @@ pub fn handle_set_container_content_trigger(
             *slot_mut = slot.clone();
         }
     }
+    // vanilla's initializeContents also takes the carried item and state id
+    inventory.carried = set_container_content.carried_item.clone();
+    inventory.state_id = set_container_content.state_id;
 }
 
 /// An ECS message to switch our hand to a different hotbar slot.
