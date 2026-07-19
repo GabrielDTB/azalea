@@ -7,6 +7,9 @@ use azalea_protocol_macros::ServerboundGamePacket;
 pub struct ServerboundMoveVehicle {
     pub pos: Vec3,
     pub look_direction: LookDirection,
+    /// Present since 1.21.4; the server's decoder requires it (a plain bool,
+    /// not the packed flags byte the move_player packets use).
+    pub on_ground: bool,
 }
 
 #[cfg(test)]
