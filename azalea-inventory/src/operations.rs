@@ -64,8 +64,8 @@ impl From<QuickMoveClick> for ClickOperation {
 #[derive(Clone, Debug)]
 pub struct SwapClick {
     pub source_slot: u16,
-    /// 0-8 for hotbar slots, 40 for offhand, everything else is treated as a
-    /// slot index.
+    /// A *player-inventory* index, not a menu slot index: 0-8 for the hotbar
+    /// keys and 40 for the offhand. Vanilla ignores every other value.
     pub target_slot: u8,
 }
 

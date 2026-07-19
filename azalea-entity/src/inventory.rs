@@ -2,7 +2,7 @@ use std::{cmp, collections::HashSet};
 
 use azalea_chat::FormattedText;
 use azalea_inventory::{
-    ItemStack, ItemStackData, Menu,
+    ItemStack, ItemStackData, Menu, Player,
     components::EquipmentSlot,
     item::MaxStackSizeExt,
     operations::{
@@ -364,7 +364,22 @@ impl Inventory {
             }
             ClickOperation::Swap(s) => {
                 let source_slot_index = s.source_slot as usize;
-                let target_slot_index = s.target_slot as usize;
+                // the wire carries the swap target as a player-inventory
+                // index (0-8 for the hotbar keys, 40 for the offhand), not a
+                // menu slot index
+                let target_slot_index = match s.target_slot {
+                    0..=8 => *self.menu().hotbar_slots_range().start() + s.target_slot as usize,
+                    40 => {
+                        if self.container_menu.is_some() {
+                            // vanilla swaps with the backing inventory's
+                            // offhand, which container menus don't expose;
+                            // not simulated
+                            return;
+                        }
+                        Player::OFFHAND_SLOT
+                    }
+                    _ => return,
+                };
 
                 let Some(source_slot) = self.menu().slot(source_slot_index) else {
                     return;
@@ -372,22 +387,23 @@ impl Inventory {
                 let Some(target_slot) = self.menu().slot(target_slot_index) else {
                     return;
                 };
-                if source_slot.is_empty() && target_slot.is_empty() {
+                let source_item = source_slot.clone();
+                let target_item = target_slot.clone();
+                if source_item.is_empty() && target_item.is_empty() {
                     return;
                 }
 
-                if target_slot.is_empty() {
+                if target_item.is_empty() {
                     if self.menu().may_pickup(source_slot_index) {
-                        let source_slot = source_slot.clone();
-                        let target_slot = self.menu_mut().slot_mut(target_slot_index).unwrap();
-                        *target_slot = source_slot;
+                        // the swap moves the stack: the source must empty
+                        *self.menu_mut().slot_mut(target_slot_index).unwrap() = source_item;
+                        *self.menu_mut().slot_mut(source_slot_index).unwrap() = ItemStack::Empty;
                     }
-                } else if source_slot.is_empty() {
-                    let target_item = target_slot
+                } else if source_item.is_empty() {
+                    let target_item_data = target_item
                         .as_present()
                         .expect("target slot was already checked to not be empty");
-                    if self.menu().may_place(source_slot_index, target_item) {
-                        // get the target_item but mutable
+                    if self.menu().may_place(source_slot_index, target_item_data) {
                         let source_max_stack_size = self.menu().max_stack_size(source_slot_index);
 
                         let target_slot = self.menu_mut().slot_mut(target_slot_index).unwrap();
@@ -396,12 +412,12 @@ impl Inventory {
                         *self.menu_mut().slot_mut(source_slot_index).unwrap() = new_source_slot;
                     }
                 } else if self.menu().may_pickup(source_slot_index) {
-                    let ItemStack::Present(target_item) = target_slot else {
+                    let ItemStack::Present(target_item_data) = &target_item else {
                         unreachable!("target slot is not empty but is not present");
                     };
-                    if self.menu().may_place(source_slot_index, target_item) {
+                    if self.menu().may_place(source_slot_index, target_item_data) {
                         let source_max_stack = self.menu().max_stack_size(source_slot_index);
-                        if target_slot.count() > source_max_stack {
+                        if target_item.count() > source_max_stack {
                             // if there's more than the max stack size in the target slot
 
                             let target_slot = self.menu_mut().slot_mut(target_slot_index).unwrap();
@@ -413,14 +429,8 @@ impl Inventory {
                             // }
                         } else {
                             // normal swap
-                            let new_target_slot = source_slot.clone();
-                            let new_source_slot = target_slot.clone();
-
-                            let target_slot = self.menu_mut().slot_mut(target_slot_index).unwrap();
-                            *target_slot = new_target_slot;
-
-                            let source_slot = self.menu_mut().slot_mut(source_slot_index).unwrap();
-                            *source_slot = new_source_slot;
+                            *self.menu_mut().slot_mut(target_slot_index).unwrap() = source_item;
+                            *self.menu_mut().slot_mut(source_slot_index).unwrap() = target_item;
                         }
                     }
                 }
