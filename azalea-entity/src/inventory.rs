@@ -681,7 +681,7 @@ impl Default for Inventory {
 
 #[cfg(test)]
 mod tests {
-    use azalea_inventory::SlotList;
+    use azalea_inventory::{SlotList, operations::QuickCraftClick};
     use azalea_registry::builtin::ItemKind;
 
     use super::*;
@@ -719,5 +719,174 @@ mod tests {
             &new_slots[*Menu::CRAFTING_PLAYER_SLOTS.start()],
             &spruce_planks
         );
+    }
+
+    /// Runs a full drag gesture: Start, Add for each slot, End.
+    fn simulate_drag(inventory: &mut Inventory, kind: QuickCraftKind, slots: &[u16]) {
+        let abilities = PlayerAbilities::default();
+        inventory.simulate_click(
+            &ClickOperation::QuickCraft(QuickCraftClick {
+                kind: kind.clone(),
+                status: QuickCraftStatus::Start,
+            }),
+            &abilities,
+        );
+        for &slot in slots {
+            inventory.simulate_click(
+                &ClickOperation::QuickCraft(QuickCraftClick {
+                    kind: kind.clone(),
+                    status: QuickCraftStatus::Add { slot },
+                }),
+                &abilities,
+            );
+        }
+        inventory.simulate_click(
+            &ClickOperation::QuickCraft(QuickCraftClick {
+                kind,
+                status: QuickCraftStatus::End,
+            }),
+            &abilities,
+        );
+    }
+
+    #[test]
+    fn test_simulate_left_drag_distributes_into_empty_slots() {
+        let mut inventory = Inventory {
+            carried: ItemStack::new(ItemKind::SugarCane, 63),
+            ..Inventory::default()
+        };
+        let main_start = *azalea_inventory::Player::INVENTORY_WITHOUT_HOTBAR_SLOTS.start();
+
+        let s = main_start as u16;
+        simulate_drag(&mut inventory, QuickCraftKind::Left, &[s, s + 1, s + 2]);
+
+        let new_slots = inventory.menu().slots();
+        for i in 0..3 {
+            assert_eq!(
+                &new_slots[main_start + i],
+                &ItemStack::new(ItemKind::SugarCane, 21)
+            );
+        }
+        // the deal consumed the whole cursor: it must end Empty, not a
+        // zero-count stack
+        assert_eq!(inventory.carried, ItemStack::Empty);
+    }
+
+    #[test]
+    fn test_simulate_left_drag_keeps_remainder_on_cursor() {
+        let mut inventory = Inventory {
+            carried: ItemStack::new(ItemKind::Dirt, 64),
+            ..Inventory::default()
+        };
+        let main_start = *azalea_inventory::Player::INVENTORY_WITHOUT_HOTBAR_SLOTS.start();
+
+        let s = main_start as u16;
+        simulate_drag(&mut inventory, QuickCraftKind::Left, &[s, s + 1, s + 2]);
+
+        let new_slots = inventory.menu().slots();
+        for i in 0..3 {
+            assert_eq!(
+                &new_slots[main_start + i],
+                &ItemStack::new(ItemKind::Dirt, 21)
+            );
+        }
+        assert_eq!(inventory.carried, ItemStack::new(ItemKind::Dirt, 1));
+    }
+
+    #[test]
+    fn test_simulate_right_drag_places_one_each() {
+        let mut inventory = Inventory {
+            carried: ItemStack::new(ItemKind::SugarCane, 63),
+            ..Inventory::default()
+        };
+        let main_start = *azalea_inventory::Player::INVENTORY_WITHOUT_HOTBAR_SLOTS.start();
+
+        let s = main_start as u16;
+        simulate_drag(&mut inventory, QuickCraftKind::Right, &[s, s + 1, s + 2]);
+
+        let new_slots = inventory.menu().slots();
+        for i in 0..3 {
+            assert_eq!(
+                &new_slots[main_start + i],
+                &ItemStack::new(ItemKind::SugarCane, 1)
+            );
+        }
+        assert_eq!(inventory.carried, ItemStack::new(ItemKind::SugarCane, 60));
+    }
+
+    #[test]
+    fn test_simulate_left_drag_tops_up_existing_stack() {
+        let mut inventory = Inventory {
+            carried: ItemStack::new(ItemKind::SugarCane, 63),
+            ..Inventory::default()
+        };
+        let main_start = *azalea_inventory::Player::INVENTORY_WITHOUT_HOTBAR_SLOTS.start();
+        *inventory.menu_mut().slot_mut(main_start).unwrap() =
+            ItemStack::new(ItemKind::SugarCane, 10);
+
+        let s = main_start as u16;
+        simulate_drag(&mut inventory, QuickCraftKind::Left, &[s, s + 1, s + 2]);
+
+        // each slot gets the same 21-share on top of what it held
+        let new_slots = inventory.menu().slots();
+        assert_eq!(
+            &new_slots[main_start],
+            &ItemStack::new(ItemKind::SugarCane, 31)
+        );
+        assert_eq!(
+            &new_slots[main_start + 1],
+            &ItemStack::new(ItemKind::SugarCane, 21)
+        );
+        assert_eq!(
+            &new_slots[main_start + 2],
+            &ItemStack::new(ItemKind::SugarCane, 21)
+        );
+        assert_eq!(inventory.carried, ItemStack::Empty);
+    }
+
+    #[test]
+    fn test_simulate_click_mid_drag_aborts_and_is_swallowed() {
+        let mut inventory = Inventory {
+            carried: ItemStack::new(ItemKind::Dirt, 8),
+            ..Inventory::default()
+        };
+        let abilities = PlayerAbilities::default();
+        let main_start = *azalea_inventory::Player::INVENTORY_WITHOUT_HOTBAR_SLOTS.start();
+        let s = main_start as u16;
+
+        inventory.simulate_click(
+            &ClickOperation::QuickCraft(QuickCraftClick {
+                kind: QuickCraftKind::Left,
+                status: QuickCraftStatus::Start,
+            }),
+            &abilities,
+        );
+        inventory.simulate_click(
+            &ClickOperation::QuickCraft(QuickCraftClick {
+                kind: QuickCraftKind::Left,
+                status: QuickCraftStatus::Add { slot: s },
+            }),
+            &abilities,
+        );
+        // a non-drag click mid-drag only resets the drag; the click itself
+        // is swallowed
+        inventory.simulate_click(
+            &ClickOperation::Pickup(PickupClick::Left { slot: Some(s) }),
+            &abilities,
+        );
+
+        assert_eq!(inventory.carried, ItemStack::new(ItemKind::Dirt, 8));
+        assert_eq!(inventory.menu().slot(main_start).unwrap(), &ItemStack::Empty);
+
+        // and the drag state is gone: the same click now works
+        inventory.simulate_click(
+            &ClickOperation::Pickup(PickupClick::Left { slot: Some(s) }),
+            &abilities,
+        );
+        assert_eq!(
+            inventory.menu().slot(main_start).unwrap(),
+            &ItemStack::new(ItemKind::Dirt, 8)
+        );
+        assert_eq!(inventory.carried, ItemStack::Empty);
     }
 }
