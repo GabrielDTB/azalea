@@ -85,3 +85,37 @@ pub enum DecorationType {
     BannerBlack,
     RedX,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The map_decoration_type registry grew from 27 to 35 entries in 1.20.5
+    /// (village variants, jungle temple, swamp hut, trial chambers). A
+    /// decoration with one of the newer ids must not fail the whole packet.
+    #[test]
+    fn test_read_write_map_item_data_with_trial_chambers_marker() {
+        let contents: Vec<u8> = vec![
+            0x07, // map id
+            0x00, // scale
+            0x00, // locked
+            0x01, // decorations present
+            0x01, // one decoration
+            34,   // trial_chambers, the last entry in the registry
+            0x10, // x
+            0xf0, // y
+            0x02, // rot
+            0x00, // no name
+            0x00, // no color patch
+        ];
+
+        let mut buf = Cursor::new(contents.as_slice());
+        let packet = ClientboundMapItemData::azalea_read(&mut buf).unwrap();
+        assert_eq!(buf.position() as usize, contents.len());
+        assert_eq!(packet.map_id, 7);
+
+        let mut written = Vec::new();
+        packet.azalea_write(&mut written).unwrap();
+        assert_eq!(written, contents);
+    }
+}
