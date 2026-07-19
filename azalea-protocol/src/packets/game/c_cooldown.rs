@@ -1,10 +1,13 @@
 use azalea_buf::AzBuf;
 use azalea_protocol_macros::ClientboundGamePacket;
-use azalea_registry::builtin::ItemKind;
+use azalea_registry::identifier::Identifier;
 
 #[derive(AzBuf, ClientboundGamePacket, Clone, Debug, PartialEq)]
 pub struct ClientboundCooldown {
-    pub item: ItemKind,
+    /// The cooldown group: an item's `use_cooldown` component group, or its
+    /// registry key by default. Not an item id — the wire has carried an
+    /// identifier string here since 1.21.2.
+    pub cooldown_group: Identifier,
     #[var]
     pub duration: u32,
 }
@@ -29,6 +32,7 @@ mod tests {
         let mut buf = Cursor::new(contents.as_slice());
         let packet = ClientboundCooldown::azalea_read(&mut buf).unwrap();
         assert_eq!(buf.position() as usize, contents.len());
+        assert_eq!(packet.cooldown_group, Identifier::new(group));
         assert_eq!(packet.duration, 20);
 
         let mut written = Vec::new();
