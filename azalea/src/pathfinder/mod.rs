@@ -87,7 +87,14 @@ impl Plugin for PathfinderPlugin {
                 GameTick,
                 debug_render_path_with_particles.in_set(PathfinderSystems),
             )
-            .add_systems(PreUpdate, add_default_pathfinder.in_set(PathfinderSystems))
+            .add_systems(
+                PreUpdate,
+                add_default_pathfinder
+                    .in_set(PathfinderSystems)
+                    // read_packets is exclusive, so an explicit order is
+                    // required; intake first, bookkeeping after
+                    .after(azalea_client::connection::read_packets),
+            )
             .add_systems(
                 Update,
                 (
