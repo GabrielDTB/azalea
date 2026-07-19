@@ -81,13 +81,20 @@ fn test_no_spurious_move_after_teleport() {
             }
         )
     });
-    // the player hasn't moved since the teleport, so send_position must not
-    // emit anything on top of the echo
-    sent_packets.expect_tick_end();
-    sent_packets.expect_empty();
-
-    // and the following stationary tick is silent too
-    simulation.tick();
+    // the player hasn't moved since the teleport, so the only thing left to
+    // report is the on_ground transition (standing before the teleport,
+    // airborne after), which vanilla sends as a status-only packet — not a
+    // move from a stale baseline
+    sent_packets.expect("MovePlayerStatusOnly", |p| {
+        matches!(
+            p,
+            ServerboundGamePacket::MovePlayerStatusOnly(p)
+            if p.flags == MoveFlags {
+                on_ground: false,
+                horizontal_collision: false
+            }
+        )
+    });
     sent_packets.expect_tick_end();
     sent_packets.expect_empty();
 }

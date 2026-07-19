@@ -73,16 +73,9 @@ fn test_packet_order() {
     sent_packets.expect("PlayerLoaded", |p| {
         matches!(p, ServerboundGamePacket::PlayerLoaded(_))
     });
-    sent_packets.expect("MovePlayerPos", |p| {
-        matches!(
-            p,
-            ServerboundGamePacket::MovePlayerPos(p)
-            if p.flags == MoveFlags {
-                on_ground: false,
-                horizontal_collision: false
-            }
-        )
-    });
+    // no MovePlayerPos here: the player hasn't moved since the teleport it
+    // just echoed back, and the accepted teleport seeded the last-sent
+    // baseline, so like vanilla the client stays silent
 
     sent_packets.expect_tick_end();
     sent_packets.expect_empty();

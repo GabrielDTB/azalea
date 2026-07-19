@@ -9,8 +9,8 @@ use azalea_core::{
     position::{ChunkPos, Vec3},
 };
 use azalea_entity::{
-    Dead, EntityBundle, EntityKindComponent, HasClientLoaded, LoadedBy, LocalEntity, LookDirection,
-    Physics, PlayerAbilities, Position,
+    Dead, EntityBundle, EntityKindComponent, HasClientLoaded, LastSentPosition, LoadedBy,
+    LocalEntity, LookDirection, Physics, PlayerAbilities, Position,
     effect_events::{AddEffectEvent, RemoveEffectsEvent},
     indexing::{EntityIdIndex, EntityUuidIndex},
     inventory::Inventory,
@@ -40,7 +40,7 @@ use crate::{
     interact::BlockStatePredictionHandler,
     inventory::{ClientsideCloseContainerEvent, MenuOpenedEvent, SetContainerContentEvent},
     local_player::{Experience, Hunger, PreviousGameMode, TabList, TabListResource, WorldHolder},
-    movement::{KnockbackData, KnockbackEvent},
+    movement::{KnockbackData, KnockbackEvent, LastSentLookDirection},
     packet::{
         as_system, declare_packet_handlers,
         relative_updates::{EntityUpdateQuery, RelativeEntityUpdate, should_apply_entity_update},
@@ -420,10 +420,23 @@ impl GamePacketHandler<'_> {
         debug!("Got player position packet {p:?}");
 
         as_system::<(
-            Query<(&mut Physics, &mut LookDirection, &mut Position)>,
+            Query<(
+                &mut Physics,
+                &mut LookDirection,
+                &mut Position,
+                &mut LastSentPosition,
+                &mut LastSentLookDirection,
+            )>,
             Commands,
         )>(self.ecs, |(mut query, mut commands)| {
-            let Ok((mut physics, mut direction, mut position)) = query.get_mut(self.player) else {
+            let Ok((
+                mut physics,
+                mut direction,
+                mut position,
+                mut last_sent_position,
+                mut last_sent_direction,
+            )) = query.get_mut(self.player)
+            else {
                 return;
             };
 
@@ -431,6 +444,14 @@ impl GamePacketHandler<'_> {
                 .apply(&p.change, &mut position, &mut direction, &mut physics);
             // old_pos is set to the current position when we're teleported
             physics.set_old_pos(*position);
+            // the accepted teleport is also send_position's baseline: the
+            // MovePlayerPosRot below reports exactly this position, so the
+            // next tick must diff against it — a baseline left at the
+            // component default (the world origin, on login) would announce
+            // movement that never happened
+            **last_sent_position = **position;
+            last_sent_direction.y_rot = direction.y_rot();
+            last_sent_direction.x_rot = direction.x_rot();
 
             // send the relevant packets
             commands.trigger(SendGamePacketEvent::new(

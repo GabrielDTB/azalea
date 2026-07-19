@@ -84,13 +84,18 @@ fn test_teleport_movement() {
         )
     });
     sent_packets.expect_pong(2);
-    sent_packets.expect("MovePlayerPos", |p| {
+    // no MovePlayerPos here: the teleport seeded the last-sent baseline, and
+    // the player hasn't moved since, so like vanilla we send nothing beyond
+    // the MovePlayerPosRot echo above — except the on_ground transition
+    // (standing before the teleport, airborne after), which vanilla reports
+    // with a status-only packet
+    sent_packets.expect("MovePlayerStatusOnly", |p| {
         matches!(
             p,
-            ServerboundGamePacket::MovePlayerPos(p)
-            if p == &ServerboundMovePlayerPos {
-                pos: Vec3::new(10000.5, 70.0, 0.5),
-                flags: MoveFlags::default()
+            ServerboundGamePacket::MovePlayerStatusOnly(p)
+            if p.flags == MoveFlags {
+                on_ground: false,
+                horizontal_collision: false
             }
         )
     });
