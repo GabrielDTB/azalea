@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -11,10 +11,10 @@ use azalea_registry::builtin::BlockKind;
 use azalea_world::{Chunk, ChunkStorage, PartialChunkStorage};
 
 use super::{
-    GotoEvent,
-    astar::PathfinderTimeout,
+    ExecutingPath, GotoEvent, PathFoundEvent, Pathfinder, StopPathfindingEvent,
+    astar::{Edge, Movement, PathfinderTimeout},
     goals::BlockPosGoal,
-    moves,
+    moves::{self, MoveData},
     simulation::{SimulatedPlayerBundle, Simulation},
 };
 use crate::pathfinder::goto_event::PathfinderOpts;
@@ -297,4 +297,144 @@ fn test_mine_through_non_colliding_block() {
     });
 
     assert_simulation_reaches(&mut simulation, 200, BlockPos::new(0, 70, 0));
+}
+
+#[test]
+fn test_stop_while_calculating_clears_goal() {
+    let mut partial_chunks = PartialChunkStorage::default();
+    let mut simulation = setup_simulation_world(
+        &mut partial_chunks,
+        BlockPos::new(0, 71, 0),
+        &[BlockPos::new(0, 70, 0)],
+        &[],
+    );
+    // let add_default_pathfinder insert the Pathfinder component
+    simulation.tick();
+
+    // pretend a goto's initial calculation is still in flight: there's a
+    // goal, but no ExecutingPath yet
+    {
+        let ecs = simulation.app.world_mut();
+        let mut pathfinder = ecs.get_mut::<Pathfinder>(simulation.entity).unwrap();
+        pathfinder.goal = Some(Arc::new(BlockPosGoal(BlockPos::new(0, 71, 3))));
+        pathfinder.is_calculating = true;
+    }
+
+    simulation
+        .app
+        .world_mut()
+        .write_message(StopPathfindingEvent {
+            entity: simulation.entity,
+            force: false,
+        });
+    simulation.tick();
+
+    let pathfinder = simulation.component::<Pathfinder>();
+    assert!(
+        pathfinder.goal.is_none(),
+        "a stop must clear the goal even when no path is executing yet"
+    );
+    assert!(!pathfinder.is_calculating);
+}
+
+#[test]
+fn test_late_path_after_stop_is_discarded() {
+    let mut partial_chunks = PartialChunkStorage::default();
+    let mut simulation = setup_simulation_world(
+        &mut partial_chunks,
+        BlockPos::new(0, 71, 0),
+        &[BlockPos::new(0, 70, 0), BlockPos::new(0, 70, 1)],
+        &[],
+    );
+    simulation.tick();
+
+    // a goto is being calculated...
+    {
+        let ecs = simulation.app.world_mut();
+        let mut pathfinder = ecs.get_mut::<Pathfinder>(simulation.entity).unwrap();
+        pathfinder.goal = Some(Arc::new(BlockPosGoal(BlockPos::new(0, 71, 1))));
+        pathfinder.is_calculating = true;
+    }
+    // ...and a stop races it
+    simulation
+        .app
+        .world_mut()
+        .write_message(StopPathfindingEvent {
+            entity: simulation.entity,
+            force: false,
+        });
+    simulation.tick();
+
+    // the calculation finishes anyway and its PathFoundEvent lands late
+    let mut path = VecDeque::new();
+    path.push_back(Edge {
+        movement: Movement {
+            target: BlockPos::new(0, 71, 1),
+            data: MoveData {
+                execute: &|_| {},
+                is_reached: &|_| false,
+            },
+        },
+        cost: 1.0,
+    });
+    simulation.app.world_mut().write_message(PathFoundEvent {
+        entity: simulation.entity,
+        start: BlockPos::new(0, 71, 0),
+        path: Some(path),
+        is_partial: false,
+        successors_fn: moves::default_move,
+        allow_mining: false,
+    });
+    simulation.tick();
+
+    // the stale path must not start a walk on the stopped pathfinder
+    assert!(
+        simulation.get_component::<ExecutingPath>().is_none(),
+        "a path found after the stop must be discarded"
+    );
+}
+
+#[test]
+fn test_timeout_winds_down_stopped_pathfinder() {
+    let mut partial_chunks = PartialChunkStorage::default();
+    let mut simulation = setup_simulation_world(
+        &mut partial_chunks,
+        BlockPos::new(0, 71, 0),
+        &[BlockPos::new(0, 70, 0), BlockPos::new(0, 70, 1)],
+        &[],
+    );
+    simulation.tick();
+
+    // a stopped pathfinder (no goal) that is still winding down its path
+    // hits the movement timeout, e.g. after being bumped or teleported: it
+    // must stop for real instead of getting re-patched toward the cancelled
+    // remainder
+    let mut path = VecDeque::new();
+    path.push_back(Edge {
+        movement: Movement {
+            target: BlockPos::new(0, 71, 1),
+            data: MoveData {
+                execute: &|_| {},
+                is_reached: &|_| false,
+            },
+        },
+        cost: 1.0,
+    });
+    simulation
+        .app
+        .world_mut()
+        .entity_mut(simulation.entity)
+        .insert(ExecutingPath {
+            path,
+            queued_path: Some(VecDeque::new()),
+            last_reached_node: BlockPos::new(0, 71, 0),
+            ticks_since_last_node_reached: 100,
+            is_path_partial: false,
+        });
+    simulation.tick();
+
+    assert!(
+        simulation.get_component::<ExecutingPath>().is_none(),
+        "the timeout must wind a stopped pathfinder down, not keep its path"
+    );
 }
