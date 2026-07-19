@@ -628,6 +628,22 @@ impl Menu {
         true
     }
 
+    /// Whether a double-click gather may pull from this slot (vanilla's
+    /// `canTakeItemForPickAll`): the crafting menus exclude their result
+    /// slot — gathering must not craft — and the merchant menu excludes
+    /// every slot.
+    pub fn can_take_item_for_pick_all(&self, slot_index: usize) -> bool {
+        let Some(location) = self.location_for_slot(slot_index) else {
+            return true;
+        };
+        !matches!(
+            location,
+            MenuLocation::Player(PlayerMenuLocation::CraftResult)
+                | MenuLocation::Crafting(CraftingMenuLocation::Result)
+                | MenuLocation::Merchant(_)
+        )
+    }
+
     /// Whether the item in the slot can be picked up and placed.
     pub fn allow_modification(&self, target_slot_index: usize) -> bool {
         if !self.may_pickup(target_slot_index) {
