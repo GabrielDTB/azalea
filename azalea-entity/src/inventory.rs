@@ -681,7 +681,7 @@ impl Default for Inventory {
 
 #[cfg(test)]
 mod tests {
-    use azalea_inventory::SlotList;
+    use azalea_inventory::{SlotList, operations::SwapClick};
     use azalea_registry::builtin::ItemKind;
 
     use super::*;
@@ -719,5 +719,80 @@ mod tests {
             &new_slots[*Menu::CRAFTING_PLAYER_SLOTS.start()],
             &spruce_planks
         );
+    }
+
+    #[test]
+    fn test_simulate_swap_moves_to_hotbar_slot() {
+        let carrots = ItemStack::new(ItemKind::GoldenCarrot, 7);
+        let mut inventory = Inventory::default();
+        let main_start = *azalea_inventory::Player::INVENTORY_WITHOUT_HOTBAR_SLOTS.start();
+        *inventory.menu_mut().slot_mut(main_start).unwrap() = carrots.clone();
+
+        inventory.simulate_click(
+            &ClickOperation::Swap(SwapClick {
+                source_slot: main_start as u16,
+                target_slot: 2,
+            }),
+            &PlayerAbilities::default(),
+        );
+
+        // the wire button is hotbar key 3 (index 2), not menu slot 2
+        let hotbar_slot = *azalea_inventory::Player::HOTBAR_SLOTS.start() + 2;
+        let new_slots = inventory.menu().slots();
+        assert_eq!(&new_slots[hotbar_slot], &carrots);
+        // the swap moves the stack; the source must not keep a copy
+        assert_eq!(&new_slots[main_start], &ItemStack::Empty);
+        // and menu slot 2 (a crafting grid cell here) must stay untouched
+        assert_eq!(&new_slots[2], &ItemStack::Empty);
+    }
+
+    #[test]
+    fn test_simulate_swap_in_container_uses_menu_hotbar() {
+        let mut inventory = Inventory {
+            id: 1,
+            container_menu: Some(Menu::Generic9x3 {
+                contents: Default::default(),
+                player: Default::default(),
+            }),
+            ..Inventory::default()
+        };
+        let dirt = ItemStack::new(ItemKind::Dirt, 20);
+        *inventory.menu_mut().slot_mut(5).unwrap() = dirt.clone();
+
+        inventory.simulate_click(
+            &ClickOperation::Swap(SwapClick {
+                source_slot: 5,
+                target_slot: 0,
+            }),
+            &PlayerAbilities::default(),
+        );
+
+        // hotbar key 1 addresses the menu's hotbar row, not chest slot 0
+        let hotbar_start = *inventory.menu().hotbar_slots_range().start();
+        let new_slots = inventory.menu().slots();
+        assert_eq!(&new_slots[hotbar_start], &dirt);
+        assert_eq!(&new_slots[5], &ItemStack::Empty);
+        assert_eq!(&new_slots[0], &ItemStack::Empty);
+    }
+
+    #[test]
+    fn test_simulate_swap_offhand() {
+        let shield = ItemStack::new(ItemKind::Shield, 1);
+        let mut inventory = Inventory::default();
+        let main_start = *azalea_inventory::Player::INVENTORY_WITHOUT_HOTBAR_SLOTS.start();
+        *inventory.menu_mut().slot_mut(main_start).unwrap() = shield.clone();
+
+        inventory.simulate_click(
+            &ClickOperation::Swap(SwapClick {
+                source_slot: main_start as u16,
+                target_slot: 40,
+            }),
+            &PlayerAbilities::default(),
+        );
+
+        // button 40 is the offhand key, not menu slot 40 (a hotbar slot)
+        let new_slots = inventory.menu().slots();
+        assert_eq!(&new_slots[azalea_inventory::Player::OFFHAND_SLOT], &shield);
+        assert_eq!(&new_slots[main_start], &ItemStack::Empty);
     }
 }
