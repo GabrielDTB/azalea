@@ -250,6 +250,53 @@ impl AzBuf for ItemStack {
     }
 }
 
+impl ItemStackData {
+    /// Read the "item stack template" wire form (vanilla's
+    /// `ItemStackTemplate`, since 26.1): item id, then count, then the
+    /// component patch.
+    ///
+    /// Stacks nested inside data components (`container`, `bundle_contents`,
+    /// `charged_projectiles`, `use_remainder`) use this layout instead of the
+    /// count-first one top-level slots use; unlike that one, it has no
+    /// encoding for an empty stack.
+    pub fn azalea_read_template(buf: &mut Cursor<&[u8]>) -> Result<Self, BufReadError> {
+        let kind = ItemKind::azalea_read(buf)?;
+        let count = i32::azalea_read_var(buf)?;
+        let component_patch = DataComponentPatch::azalea_read(buf)?;
+        Ok(ItemStackData {
+            count,
+            kind,
+            component_patch,
+        })
+    }
+
+    /// Write the "item stack template" wire form. See
+    /// [`ItemStackData::azalea_read_template`].
+    pub fn azalea_write_template(&self, buf: &mut impl Write) -> io::Result<()> {
+        self.kind.azalea_write(buf)?;
+        self.count.azalea_write_var(buf)?;
+        self.component_patch.azalea_write(buf)
+    }
+}
+
+impl ItemStack {
+    /// Read the "item stack template" wire form. See
+    /// [`ItemStackData::azalea_read_template`].
+    pub fn azalea_read_template(buf: &mut Cursor<&[u8]>) -> Result<Self, BufReadError> {
+        Ok(ItemStack::from(ItemStackData::azalea_read_template(buf)?))
+    }
+
+    /// Write the "item stack template" wire form, which can't express
+    /// emptiness: an empty stack degrades to an air template, which reads
+    /// back as [`ItemStack::Empty`].
+    pub fn azalea_write_template(&self, buf: &mut impl Write) -> io::Result<()> {
+        match self.as_present() {
+            Some(data) => data.azalea_write_template(buf),
+            None => ItemStackData::new(ItemKind::Air, 0).azalea_write_template(buf),
+        }
+    }
+}
+
 impl From<ItemStackData> for ItemStack {
     fn from(item: ItemStackData) -> Self {
         if item.is_empty() {

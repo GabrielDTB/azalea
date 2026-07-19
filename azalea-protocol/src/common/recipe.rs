@@ -1,4 +1,6 @@
-use azalea_buf::AzBuf;
+use std::io::{self, Cursor, Write};
+
+use azalea_buf::{AzBuf, BufReadError};
 use azalea_inventory::ItemStack;
 use azalea_registry::{
     HolderSet,
@@ -93,9 +95,23 @@ pub struct OnlyWithComponentSlotDisplay {
 pub struct ItemSlotDisplay {
     pub item: ItemKind,
 }
-#[derive(AzBuf, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ItemStackSlotDisplay {
     pub stack: ItemStack,
+}
+
+// vanilla's SlotDisplay.ItemStackSlotDisplay carries the stack in the
+// template wire form (item id, count, patch), not the count-first codec
+// inventory slots use
+impl AzBuf for ItemStackSlotDisplay {
+    fn azalea_read(buf: &mut Cursor<&[u8]>) -> Result<Self, BufReadError> {
+        Ok(ItemStackSlotDisplay {
+            stack: ItemStack::azalea_read_template(buf)?,
+        })
+    }
+    fn azalea_write(&self, buf: &mut impl Write) -> io::Result<()> {
+        self.stack.azalea_write_template(buf)
+    }
 }
 #[derive(AzBuf, Clone, Debug, PartialEq)]
 pub struct DyedSlotDemo {
