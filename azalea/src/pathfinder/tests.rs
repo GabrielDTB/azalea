@@ -298,3 +298,35 @@ fn test_mine_through_non_colliding_block() {
 
     assert_simulation_reaches(&mut simulation, 200, BlockPos::new(0, 70, 0));
 }
+
+#[test]
+fn test_add_default_pathfinder_is_ordered_against_read_packets() {
+    use bevy_app::{App, PreUpdate};
+    use bevy_ecs::schedule::{LogLevel, ScheduleBuildSettings};
+
+    // build an app with just the two PreUpdate residents: the connection
+    // plugin's exclusive read_packets (plus its chained writer poll) and the
+    // pathfinder's add_default_pathfinder
+    let mut app = App::new();
+    app.add_plugins((
+        azalea_client::connection::ConnectionPlugin,
+        super::PathfinderPlugin,
+    ));
+    app.edit_schedule(PreUpdate, |schedule| {
+        schedule.set_build_settings(ScheduleBuildSettings {
+            ambiguity_detection: LogLevel::Error,
+            ..Default::default()
+        });
+    });
+    app.finish();
+
+    // read_packets is an exclusive system, so sharing a schedule with
+    // add_default_pathfinder without an explicit order is an ambiguity:
+    // whether a client gets its Pathfinder before or after packet intake
+    // would depend on scheduler luck
+    app.world_mut().schedule_scope(PreUpdate, |world, schedule| {
+        schedule
+            .initialize(world)
+            .expect("add_default_pathfinder must be explicitly ordered against read_packets");
+    });
+}
