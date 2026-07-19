@@ -3,6 +3,7 @@ use std::io::{self, Cursor, Write};
 use azalea_buf::AzBuf;
 use azalea_chat::FormattedText;
 use azalea_protocol_macros::ClientboundGamePacket;
+use azalea_registry::builtin::MapDecorationKind;
 
 #[derive(AzBuf, ClientboundGamePacket, Clone, Debug, PartialEq)]
 pub struct ClientboundMapItemData {
@@ -16,7 +17,7 @@ pub struct ClientboundMapItemData {
 
 #[derive(AzBuf, Clone, Debug, PartialEq)]
 pub struct MapDecoration {
-    pub decoration_type: DecorationType,
+    pub decoration_type: MapDecorationKind,
     pub x: i8,
     pub y: i8,
     /// Minecraft does `& 15` on this value and azalea-protocol doesn't. I don't
@@ -55,36 +56,6 @@ pub struct MapPatch {
     pub map_colors: Vec<u8>,
 }
 
-#[derive(AzBuf, Clone, Copy, Debug, PartialEq)]
-pub enum DecorationType {
-    Player,
-    Frame,
-    RedMarker,
-    BlueMarker,
-    TargetX,
-    TargetPoint,
-    PlayerOffMap,
-    PlayerOffLimits,
-    Mansion,
-    Monument,
-    BannerWhite,
-    BannerOrange,
-    BannerMagenta,
-    BannerLightBlue,
-    BannerYellow,
-    BannerLime,
-    BannerPink,
-    BannerGray,
-    BannerLightGray,
-    BannerCyan,
-    BannerPurple,
-    BannerBlue,
-    BannerBrown,
-    BannerGreen,
-    BannerRed,
-    BannerBlack,
-    RedX,
-}
 
 #[cfg(test)]
 mod tests {
