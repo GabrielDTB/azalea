@@ -686,27 +686,35 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn test_simulate_shift_click_in_crafting_table() {
-        let spruce_planks = ItemStack::new(ItemKind::SprucePlanks, 4);
-
-        let mut inventory = Inventory {
+    /// A crafting-table menu holding one log in the grid and its planks in
+    /// the result slot, with the cursor as given.
+    fn crafting_menu_inventory(carried: ItemStack) -> Inventory {
+        let mut grid = SlotList::default();
+        grid[0] = ItemStack::new(ItemKind::SpruceLog, 1);
+        Inventory {
             inventory_menu: Menu::Player(azalea_inventory::Player::default()),
             id: 1,
             container_menu: Some(Menu::Crafting {
-                result: spruce_planks.clone(),
-                // simulate_click won't delete the items from here
-                grid: SlotList::default(),
+                result: ItemStack::new(ItemKind::SprucePlanks, 4),
+                grid,
                 player: SlotList::default(),
             }),
             container_menu_title: None,
-            carried: ItemStack::Empty,
+            carried,
             state_id: 0,
             quick_craft_status: QuickCraftStatusKind::Start,
             quick_craft_kind: QuickCraftKind::Middle,
             quick_craft_slots: HashSet::new(),
             selected_hotbar_slot: 0,
-        };
+        }
+    }
+
+    const CRAFTING_GRID_FIRST_SLOT: usize = *Menu::CRAFTING_GRID_SLOTS.start();
+
+    #[test]
+    fn test_simulate_shift_click_in_crafting_table() {
+        let spruce_planks = ItemStack::new(ItemKind::SprucePlanks, 4);
+        let mut inventory = crafting_menu_inventory(ItemStack::Empty);
 
         inventory.simulate_click(
             &ClickOperation::QuickMove(QuickMoveClick::Left { slot: 0 }),
@@ -718,6 +726,91 @@ mod tests {
         assert_eq!(
             &new_slots[*Menu::CRAFTING_PLAYER_SLOTS.start()],
             &spruce_planks
+        );
+        // taking the craft consumed the grid
+        assert_eq!(&new_slots[CRAFTING_GRID_FIRST_SLOT], &ItemStack::Empty);
+    }
+
+    #[test]
+    fn test_simulate_pickup_crafting_result() {
+        let mut inventory = crafting_menu_inventory(ItemStack::Empty);
+
+        inventory.simulate_click(
+            &ClickOperation::Pickup(PickupClick::Left { slot: Some(0) }),
+            &PlayerAbilities::default(),
+        );
+
+        assert_eq!(inventory.carried, ItemStack::new(ItemKind::SprucePlanks, 4));
+        let new_slots = inventory.menu().slots();
+        assert_eq!(&new_slots[0], &ItemStack::Empty);
+        // taking the craft consumed the grid
+        assert_eq!(&new_slots[CRAFTING_GRID_FIRST_SLOT], &ItemStack::Empty);
+    }
+
+    #[test]
+    fn test_simulate_right_click_crafting_result_takes_all() {
+        let mut inventory = crafting_menu_inventory(ItemStack::Empty);
+
+        inventory.simulate_click(
+            &ClickOperation::Pickup(PickupClick::Right { slot: Some(0) }),
+            &PlayerAbilities::default(),
+        );
+
+        // a result slot yields the whole craft, never half
+        assert_eq!(inventory.carried, ItemStack::new(ItemKind::SprucePlanks, 4));
+        assert_eq!(inventory.menu().slot(0).unwrap(), &ItemStack::Empty);
+    }
+
+    #[test]
+    fn test_simulate_craft_onto_carried_stack() {
+        let mut inventory = crafting_menu_inventory(ItemStack::new(ItemKind::SprucePlanks, 4));
+
+        inventory.simulate_click(
+            &ClickOperation::Pickup(PickupClick::Left { slot: Some(0) }),
+            &PlayerAbilities::default(),
+        );
+
+        // the result merges into the cursor; it must never absorb the
+        // cursor into the result slot
+        assert_eq!(inventory.carried, ItemStack::new(ItemKind::SprucePlanks, 8));
+        let new_slots = inventory.menu().slots();
+        assert_eq!(&new_slots[0], &ItemStack::Empty);
+        assert_eq!(&new_slots[CRAFTING_GRID_FIRST_SLOT], &ItemStack::Empty);
+    }
+
+    #[test]
+    fn test_simulate_place_into_result_slot_refused() {
+        let dirt = ItemStack::new(ItemKind::Dirt, 4);
+        let mut inventory = crafting_menu_inventory(dirt.clone());
+        *inventory.menu_mut().slot_mut(0).unwrap() = ItemStack::Empty;
+
+        inventory.simulate_click(
+            &ClickOperation::Pickup(PickupClick::Left { slot: Some(0) }),
+            &PlayerAbilities::default(),
+        );
+
+        // result slots refuse placement; the cursor keeps its stack
+        assert_eq!(inventory.carried, dirt);
+        assert_eq!(inventory.menu().slot(0).unwrap(), &ItemStack::Empty);
+    }
+
+    #[test]
+    fn test_simulate_crafting_remainder() {
+        let mut inventory = crafting_menu_inventory(ItemStack::Empty);
+        *inventory
+            .menu_mut()
+            .slot_mut(CRAFTING_GRID_FIRST_SLOT)
+            .unwrap() = ItemStack::new(ItemKind::MilkBucket, 1);
+
+        inventory.simulate_click(
+            &ClickOperation::Pickup(PickupClick::Left { slot: Some(0) }),
+            &PlayerAbilities::default(),
+        );
+
+        // consuming a milk bucket leaves the empty bucket in its grid cell
+        assert_eq!(
+            inventory.menu().slot(CRAFTING_GRID_FIRST_SLOT).unwrap(),
+            &ItemStack::new(ItemKind::Bucket, 1)
         );
     }
 }
