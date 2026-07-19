@@ -720,4 +720,26 @@ mod tests {
             &spruce_planks
         );
     }
+
+    #[test]
+    fn test_simulate_right_click_pickup_splits_slot() {
+        let mut inventory = Inventory::default();
+        let main_start = *azalea_inventory::Player::INVENTORY_WITHOUT_HOTBAR_SLOTS.start();
+        *inventory.menu_mut().slot_mut(main_start).unwrap() =
+            ItemStack::new(ItemKind::SprucePlanks, 64);
+
+        inventory.simulate_click(
+            &ClickOperation::Pickup(PickupClick::Right {
+                slot: Some(main_start as u16),
+            }),
+            &PlayerAbilities::default(),
+        );
+
+        // right click picks up half the stack; the slot keeps the other half
+        assert_eq!(inventory.carried, ItemStack::new(ItemKind::SprucePlanks, 32));
+        assert_eq!(
+            inventory.menu().slot(main_start).unwrap(),
+            &ItemStack::new(ItemKind::SprucePlanks, 32)
+        );
+    }
 }
