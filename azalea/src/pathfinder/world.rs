@@ -795,4 +795,30 @@ mod tests {
         assert!(!ctx.is_standable_at_block_pos(BlockPos::new(0, 0, 0)));
         assert!(!ctx.is_standable_at_block_pos(BlockPos::new(0, 2, 0)));
     }
+
+    #[test]
+    fn test_reads_far_from_the_world_origin() {
+        // section positions truncated to i16 per axis mean that past ±32k
+        // sections (±524k blocks) every read goes to a wrong, unloaded
+        // chunk and the whole world looks impassable
+        let mut partial_world = PartialWorld::default();
+        let mut world = ChunkStorage::default();
+
+        let feet = BlockPos::new(29_950_000, 67, -29_950_000);
+        // the partial view only accepts writes near its center, like for a
+        // real client living at these coordinates
+        partial_world
+            .chunks
+            .update_view_center(ChunkPos::from(&feet));
+        partial_world
+            .chunks
+            .set(&ChunkPos::from(&feet), Some(Chunk::default()), &mut world);
+        partial_world
+            .chunks
+            .set_block_state(feet.down(1), BlockKind::Stone.into(), &world);
+
+        let ctx = CachedWorld::new(Arc::new(RwLock::new(world.into())), feet);
+        assert!(ctx.is_standable_at_block_pos(feet));
+        assert!(!ctx.is_standable_at_block_pos(feet.down(1)));
+    }
 }
