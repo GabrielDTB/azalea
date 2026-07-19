@@ -13,7 +13,7 @@ use azalea_block::{
 };
 use azalea_core::{
     bitset::FastFixedBitSet,
-    position::{BlockPos, ChunkPos, ChunkSectionBlockPos},
+    position::{BlockPos, ChunkPos, ChunkSectionBlockPos, ChunkSectionPos},
 };
 use azalea_physics::collision::BlockWithShape;
 use azalea_registry::builtin::BlockKind;
@@ -22,7 +22,6 @@ use parking_lot::RwLock;
 use rustc_hash::FxHashMap;
 
 use super::{mining::MiningCache, positions::RelBlockPos};
-use crate::pathfinder::positions::SmallChunkSectionPos;
 
 const MAX_VIEW_DISTANCE: usize = 32;
 
@@ -57,12 +56,12 @@ pub struct CachedSections {
 }
 
 const FAST_SECTIONS_CACHE_SIZE: usize = 16 * 16 * 16;
-fn fast_section_idx(pos: SmallChunkSectionPos) -> usize {
+fn fast_section_idx(pos: ChunkSectionPos) -> usize {
     (pos.y as usize % 16) + (pos.x as usize % 16) * 16 + (pos.z as usize % 16) * 16 * 16
 }
 
 impl CachedSections {
-    pub fn get_mut(&mut self, pos: SmallChunkSectionPos) -> Option<&mut CachedSection> {
+    pub fn get_mut(&mut self, pos: ChunkSectionPos) -> Option<&mut CachedSection> {
         let idx = fast_section_idx(pos);
 
         if let Some(fast_item) = &mut self.fast_sections[idx]
@@ -110,7 +109,7 @@ impl Default for CachedSections {
 }
 
 pub struct CachedSection {
-    pub pos: SmallChunkSectionPos,
+    pub pos: ChunkSectionPos,
     pub bitsets: Box<SectionBitsets>,
 }
 impl Debug for CachedSection {
@@ -160,7 +159,7 @@ impl CachedWorld {
 
     fn with_section<T>(
         &self,
-        section_pos: SmallChunkSectionPos,
+        section_pos: ChunkSectionPos,
         f: impl FnOnce(&azalea_world::palette::PalettedContainer<BlockState>) -> T,
     ) -> Option<T> {
         if section_pos.y * 16 < self.min_y {
@@ -168,7 +167,7 @@ impl CachedWorld {
             return None;
         }
 
-        let chunk_pos = ChunkPos::new(section_pos.x as i32, section_pos.z as i32);
+        let chunk_pos = ChunkPos::new(section_pos.x, section_pos.z);
         let section_index =
             azalea_world::chunk::section_index(section_pos.y * 16, self.min_y) as usize;
 
@@ -240,7 +239,7 @@ impl CachedWorld {
         Some(r)
     }
 
-    fn calculate_bitsets_for_section(&self, section_pos: SmallChunkSectionPos) -> CachedSection {
+    fn calculate_bitsets_for_section(&self, section_pos: ChunkSectionPos) -> CachedSection {
         let bitsets = self
             .with_section(section_pos, |section| {
                 let mut bitsets = SectionBitsets {
@@ -281,7 +280,7 @@ impl CachedWorld {
         cb: impl FnOnce(&SectionBitsets, usize) -> bool,
     ) -> bool {
         let (section_pos, section_block_pos) = (
-            SmallChunkSectionPos::from(pos),
+            ChunkSectionPos::from(pos),
             ChunkSectionBlockPos::from(pos),
         );
         let index = u16::from(section_block_pos) as usize;
@@ -320,7 +319,7 @@ impl CachedWorld {
 
     fn get_block_state_at_pos(&self, pos: BlockPos) -> BlockState {
         let (section_pos, section_block_pos) = (
-            SmallChunkSectionPos::from(pos),
+            ChunkSectionPos::from(pos),
             ChunkSectionBlockPos::from(pos),
         );
         let index = u16::from(section_block_pos) as usize;
@@ -397,7 +396,7 @@ impl CachedWorld {
         let pos = pos.apply(self.origin);
 
         let (section_pos, section_block_pos) = (
-            SmallChunkSectionPos::from(pos),
+            ChunkSectionPos::from(pos),
             ChunkSectionBlockPos::from(pos),
         );
 
@@ -492,7 +491,7 @@ impl CachedWorld {
             check: impl FnOnce(BlockState) -> bool,
         ) -> bool {
             let block_state = world
-                .with_section(SmallChunkSectionPos::from(pos), |section| {
+                .with_section(ChunkSectionPos::from(pos), |section| {
                     section.get_at_index(u16::from(ChunkSectionBlockPos::from(pos)) as usize)
                 })
                 .unwrap_or_default();
