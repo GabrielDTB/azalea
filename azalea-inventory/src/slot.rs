@@ -516,13 +516,87 @@ impl Serialize for DataComponentPatch {
 
 #[cfg(test)]
 mod tests {
+    use azalea_registry::{Registry, builtin::DataComponentKind};
+
     use super::*;
-    use crate::components::MapId;
+    use crate::components::{Container, MapId};
 
     #[test]
     fn test_get_component() {
         let item = ItemStack::from(ItemKind::Map).with_component(MapId { id: 1 });
         let map_id = item.get_component::<MapId>().unwrap();
         assert_eq!(map_id.id, 1);
+    }
+
+    fn varint(value: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        value.azalea_write_var(&mut out).unwrap();
+        out
+    }
+
+    /// The wire layout of a `container_set_content` slot holding a shulker
+    /// box with two stacks inside its `container` component, as captured
+    /// from vanilla 26.1.2 traffic. The registry ids are resolved through
+    /// the registry because they shift between versions; the layout doesn't.
+    ///
+    /// Stacks nested inside data components use vanilla's
+    /// `ItemStackTemplate` form — item id, then count, then component patch,
+    /// each entry behind a presence bool in `container` — not the
+    /// count-first form of the top-level slot.
+    fn shulker_slot_bytes() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(varint(1)); // top-level: count first
+        bytes.extend(varint(ItemKind::ShulkerBox.to_u32()));
+        bytes.extend(varint(1)); // components with data
+        bytes.extend(varint(0)); // components without data
+        bytes.extend(varint(DataComponentKind::Container.to_u32()));
+        bytes.extend(varint(2)); // container entries
+        for kind in [ItemKind::Diamond, ItemKind::NetheriteIngot] {
+            bytes.push(0x01); // present
+            bytes.extend(varint(kind.to_u32())); // template: id first
+            bytes.extend(varint(64)); // then count
+            bytes.extend([0x00, 0x00]); // then an empty component patch
+        }
+        bytes
+    }
+
+    #[test]
+    fn template_stacks_match_vanilla_bytes() {
+        let bytes = shulker_slot_bytes();
+        let mut cursor = Cursor::new(bytes.as_slice());
+        let stack = ItemStack::azalea_read(&mut cursor).unwrap();
+        assert_eq!(cursor.position() as usize, bytes.len());
+
+        let data = stack.as_present().unwrap();
+        assert_eq!(data.kind, ItemKind::ShulkerBox);
+        assert_eq!(data.count, 1);
+        let container = data.get_component::<Container>().unwrap();
+        assert_eq!(
+            container.items,
+            vec![
+                ItemStack::new(ItemKind::Diamond, 64),
+                ItemStack::new(ItemKind::NetheriteIngot, 64),
+            ]
+        );
+
+        let mut out = Vec::new();
+        stack.azalea_write(&mut out).unwrap();
+        assert_eq!(out, bytes);
+    }
+
+    #[test]
+    fn container_encodes_empty_slots_with_presence_bools() {
+        let container = Container {
+            items: vec![ItemStack::Empty, ItemStack::new(ItemKind::Stone, 3)],
+        };
+        let mut out = Vec::new();
+        container.azalea_write(&mut out).unwrap();
+        // two entries; an empty slot is a single absent bool, and a present
+        // entry leads with its presence bool
+        assert_eq!(out[..3], [0x02, 0x00, 0x01]);
+
+        let mut cursor = Cursor::new(out.as_slice());
+        assert_eq!(Container::azalea_read(&mut cursor).unwrap(), container);
+        assert_eq!(cursor.position() as usize, out.len());
     }
 }
